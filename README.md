@@ -1,24 +1,86 @@
 # Quiz Application API
 
-Publish a multiple-choice quiz, collect anonymous attempts and calculate weighted scores. The API uses NestJS 11 on Express 5, JavaScript ES modules, Node.js 24 and SQLite.
+Create a multiple-choice quiz, play it in your browser and see how each answer affects your score. Participants can play without an account. Admins can publish quizzes, review attempts and close submissions.
+
+[Quick start](#quick-start) · [Play your first quiz](#play-your-first-quiz) · [API reference](#api-reference) · [Troubleshooting](#troubleshooting) · [Backend flow](#backend-flow) · [Docker](#docker)
 
 ## Quick start
 
-Run these Bash commands in the project root with Node.js 24 or later. The token grants administrator access. Keep the same shell open for the examples.
+You'll need **Node.js 24 or later** and npm. Run the commands from the `Quiz-Application-API` folder in Git Bash or PowerShell. The app creates its SQLite database on first use.
 
-```bash
-npm ci
-export ADMIN_TOKEN=$(openssl rand -hex 32)
-npm start &
+**Already set up?** If you've installed the dependencies and your `.env` contains `ADMIN_TOKEN`, run `npm run dev` and open [Swagger UI](http://127.0.0.1:3000/docs/).
+
+### First run
+
+1. Install the dependencies from the lockfile.
+
+   ```bash
+   npm ci
+   ```
+
+2. If you don't have a `.env` file, generate one with a private admin token. This command refuses to overwrite an existing file.
+
+   ```bash
+   node -e "require('node:fs').writeFileSync('.env', 'ADMIN_TOKEN=' + require('node:crypto').randomBytes(32).toString('hex') + '\n', { flag: 'wx' })"
+   ```
+
+3. Start the server. Leave this terminal open while you use the API. Press **Ctrl+C** to stop it.
+
+   ```bash
+   npm run dev
+   ```
+
+Open [the health check](http://127.0.0.1:3000/health). If you see `{"status":"ok"}`, you're ready to play.
+
+## Play your first quiz
+
+Use [Swagger UI](http://127.0.0.1:3000/docs/) for this walkthrough. For each request, expand the endpoint, click **Try it out**, fill in the fields and click **Execute**.
+
+### 1. Publish the sample quiz
+
+Open your local `.env` and copy only the value after `ADMIN_TOKEN=`. In Swagger, click **Authorize**, paste the value and click **Authorize** again. Swagger adds the `Bearer` prefix for you.
+
+Run **POST /quizzes** with the prefilled **Arithmetic** example. Look for **201** and copy the `id` from the response. This is the **quiz ID**.
+
+### 2. Get the questions
+
+Run **GET /quizzes/{id}** with the quiz ID. Each item in `questions` has its own **question ID**. Copy both IDs in order. Players see the choices and points, while the server keeps the answer key private.
+
+### 3. Submit your answers
+
+Run **POST /quizzes/{id}/attempts** with the quiz ID in the path. Replace the two placeholders below with the question IDs from step 2.
+
+```json
+{
+  "answers": [
+    { "questionId": "FIRST_QUESTION_ID", "optionIndex": 1 },
+    { "questionId": "SECOND_QUESTION_ID", "optionIndex": 1 }
+  ]
+}
 ```
 
-Wait for the ready message. Open [Swagger UI](http://127.0.0.1:3000/docs/) or [the OpenAPI document](http://127.0.0.1:3000/openapi.json). Use **Authorize** with the raw token for admin routes. Stop the background job with `fg` and Ctrl+C. For development in the foreground use `npm run dev` or `npm run dev | npx pino-pretty`.
+**Choices start at zero.** An `optionIndex` of `1` selects the second option for both questions.
 
-## Publish and play a quiz
+| Question | Your answer | Correct answer | Points earned |
+| -------- | ----------- | -------------- | ------------- |
+| 2 + 2    | 4           | 4              | 2 of 2        |
+| 3 + 3    | 7           | 6              | 0 of 1        |
 
-The administrator supplies a zero-based correct option index for each question. The create response contains a quiz ID. Fetching that quiz returns public question IDs and choices.
+You answered **1 of 2** questions correctly and earned **2 of 3 points (66.67%)**. The API divides points earned by points available and rounds the percentage to two decimal places. Questions default to one point. Wrong answers earn zero.
+
+Try changing the second `optionIndex` to `0` and submit again. You should get **100%**.
+
+### 4. Review and close
+
+Run **GET /quizzes/{id}/attempts** to see the newest result first. When you're done, use **PATCH /quizzes/{id}/close**. Closing is permanent. The quiz disappears from the open list, and its questions and history remain available by ID.
+
+<details>
+<summary>Prefer curl? Run the same example in Git Bash</summary>
+
+Open a second terminal in the project folder. This example reads your local token, publishes a new quiz and submits one attempt. It requires curl with `--json` support.
 
 ```bash
+ADMIN_TOKEN=$(node --env-file=.env -p 'process.env.ADMIN_TOKEN')
 base=http://127.0.0.1:3000/quizzes
 auth="Authorization: Bearer $ADMIN_TOKEN"
 created=$(curl -fsS -H "$auth" --json @- "$base" <<'JSON'
@@ -36,8 +98,6 @@ quiz=$(curl -fsS "$base/$id")
 echo "$quiz"
 ```
 
-Choose the second option for both questions. A participant only submits question IDs and choice indices. The server checks the stored answer key.
-
 ```bash
 answers=$(printf '%s' "$quiz" | node -e '
   const {questions} = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
@@ -46,8 +106,6 @@ answers=$(printf '%s' "$quiz" | node -e '
 curl -fsS --json "$answers" "$base/$id/attempts"
 ```
 
-The first choice earns two points and the second earns zero. The result is **2 out of 3 points (66.67%)** with one correct answer out of two. The percentage is rounded to two decimal places. A question defaults to one point. There are no penalties for incorrect choices.
-
 Inspect the first page of results and close the quiz as an administrator.
 
 ```bash
@@ -55,11 +113,15 @@ curl -fsS -H "$auth" "$base/$id/attempts?page=1&limit=10"
 curl -fsS -X PATCH -H "$auth" "$base/$id/close"
 ```
 
-## Endpoints
+</details>
+
+## API reference
+
+Base URL `http://127.0.0.1:3000` · [Swagger UI](http://127.0.0.1:3000/docs/) · [OpenAPI JSON](http://127.0.0.1:3000/openapi.json)
 
 | Method and path            | Access | Result                                                                    |
 | -------------------------- | ------ | ------------------------------------------------------------------------- |
-| POST /quizzes              | Admin  | Publish a quiz with immutable questions. Returns 201.                     |
+| POST /quizzes              | Admin  | Publish a quiz. Questions are fixed once published.                       |
 | GET /quizzes               | Public | List open quizzes newest first.                                           |
 | GET /quizzes/:id           | Public | Read prompts, choices and point values without the answer key.            |
 | POST /quizzes/:id/attempts | Public | Save all answers and return a new score with status 201.                  |
@@ -67,11 +129,40 @@ curl -fsS -X PATCH -H "$auth" "$base/$id/close"
 | PATCH /quizzes/:id/close   | Admin  | Stop accepting attempts. Repeating this preserves the first closing time. |
 | GET /health                | Public | Check SQLite read access.                                                 |
 
-Both lists accept `page` (1–1,000,000) and `limit` (1–100). Defaults are page 1 and 20 records. Each response includes `items`, `page`, `limit`, `total` and `totalPages`. A page beyond the final result contains an empty array.
+### Pagination
 
-A quiz has a title up to 150 characters and 1–50 questions. Each prompt supports 500 characters, 2–6 distinct options of up to 200 characters each and 1–100 integer points. Every attempt must answer each question exactly once. Answer order does not matter. The API rejects duplicate, missing, foreign and out-of-range choices and client-supplied scores.
+Try [GET /quizzes?page=1&limit=10](http://127.0.0.1:3000/quizzes?page=1&limit=10) to see up to ten open quizzes. Both list endpoints return `items`, `page`, `limit`, `total` and `totalPages`. A page past the end returns an empty `items` array.
 
-Invalid input returns 400, missing or incorrect admin credentials 401, unknown quizzes 404, submissions to a closed quiz 409, JSON bodies over 256 KiB 413 and excessive requests 429. A closed quiz remains readable by ID. A failed submission rolls back without adding an attempt.
+| Parameter | Default | Allowed range |
+| --------- | ------- | ------------- |
+| `page`    | 1       | 1–1,000,000   |
+| `limit`   | 20      | 1–100         |
+
+### Quiz rules
+
+- Give the quiz a title of up to 150 characters and include 1–50 questions.
+- Each question accepts a prompt of up to 500 characters and 2–6 distinct options of up to 200 characters each.
+- Assign 1–100 whole points per question. Both `correctIndex` and `optionIndex` start at zero.
+- Answer every question exactly once, in any order. Let the server calculate the score. Failed submissions leave no saved attempt.
+
+## Troubleshooting
+
+| What you see                                    | What to check                                                                                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Invalid or missing configuration: ADMIN_TOKEN` | Check that `.env` is beside `package.json`. If the file already exists, add the missing token using the instructions below. Restart the server. |
+| `EADDRINUSE`                                    | Another app is using port 3000. Set `PORT=3001` in `.env`, restart and open [Swagger on port 3001](http://127.0.0.1:3001/docs/).                |
+| 400 Bad Request                                 | Check that you replaced both question IDs, used valid choice indices and omitted any score fields.                                              |
+| 401 Unauthorized                                | Authorize again with the token from the running server. An exported shell variable takes precedence over `.env`.                                |
+| 404 Quiz not found                              | Use the quiz ID from the create response in the URL.                                                                                            |
+| 409 Quiz closed                                 | Choose an open quiz or publish a new one.                                                                                                       |
+| 413 Payload too large                           | Keep the JSON body within 256 KiB.                                                                                                              |
+| 429 Too many requests                           | Wait for the one-minute rate limit window to reset.                                                                                             |
+
+If your existing `.env` needs a token, run the following command locally. Copy the output into `.env` as `ADMIN_TOKEN=<value>`. Keep the token private.
+
+```bash
+node -p "require('node:crypto').randomBytes(32).toString('hex')"
+```
 
 ## Backend flow
 
@@ -166,7 +257,7 @@ sequenceDiagram
 
 <!-- BACKEND_FLOW:END -->
 
-## Configuration and Docker
+## Configuration
 
 Use environment variables or an ignored local `.env` file. See [.env.example](.env.example). Never commit tokens or database files.
 
@@ -180,18 +271,21 @@ Use environment variables or an ignored local `.env` file. See [.env.example](.e
 | RATE_LIMIT  | Requests per minute per IP across quiz routes, default 60.                                  |
 | LOG_LEVEL   | silent, error, warn, info or debug. Defaults to info.                                       |
 
-Stop the local server before using the same port in Docker. Compose persists the SQLite database in a named volume.
+## Docker
+
+Stop the local server before using the same port in Docker. Compose reads `ADMIN_TOKEN` from your local `.env` file and persists the SQLite database in a named volume.
 
 ```bash
-export ADMIN_TOKEN=$(openssl rand -hex 32)
 docker compose up --build --wait
 curl -fsS http://127.0.0.1:3000/health
 docker compose down
 ```
 
+### Before deploying
+
 This is a practice quiz service. Participants can retry and infer answers from scores. There are no individual accounts or exam controls. All administrators share one token. Use TLS, managed credentials, a trusted proxy configuration and SQLite-aware backups before public deployment. Use a single instance with persistent storage. Rate limits are process-local. Monitor disk usage and plan retention for attempts. Nest handles shutdown signals and closes SQLite.
 
-## Checks and delivery
+## Development and CI
 
 ```bash
 npm run lint
@@ -205,9 +299,14 @@ Use `npm run lint:fix` and `npm run format` for fixes. Use `npm run test:watch` 
 
 [CI](.github/workflows/ci.yml) runs on every push and on pull requests to main. It disables Git hooks, checks documentation, lint, formatting, coverage and high or critical advisories, and uploads coverage.info. The [Docker workflow](.github/workflows/docker-publish.yml) verifies container health. Successful main pushes publish the tested Linux/AMD64 image to GHCR under the commit SHA and latest tags. The workflow pushes a single manifest per tag without a multi-platform index or attached attestations.
 
-## Package installation
+## Tech stack
 
-Run npm ci for this checkout. These Bash commands show the package choices when starting a fresh project with this configuration. The scoped glob override addresses advisories in the Swagger dependency tree. Review it when upgrading swagger-jsdoc.
+Built with NestJS 11, Express 5, JavaScript ES modules and SQLite.
+
+<details>
+<summary>Library guide and installation commands for a new project</summary>
+
+Run `npm ci` for this checkout. These Bash commands show the package choices when starting a fresh project with this configuration. The scoped glob override addresses advisories in the Swagger dependency tree. Review it when upgrading swagger-jsdoc.
 
 ```bash
 npm pkg set overrides.swagger-jsdoc.glob=^15.0.10
@@ -232,3 +331,5 @@ npm run prepare
 | supertest                         | Integration tests against the Nest HTTP server                                  |
 
 Node provides SQLite, UUIDs, token comparison, the test runner, assertions, coverage, watch mode and environment loading. The controller invokes Nest decorators as JavaScript functions, so there is no TypeScript build step.
+
+</details>
