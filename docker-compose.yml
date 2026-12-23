@@ -1,0 +1,15 @@
+services:
+  api:
+    image: quiz-application-api:local
+    build: .
+    ports:
+      - '127.0.0.1:${PORT:-3000}:3000'
+    volumes:
+      - quizzes:/data
+    environment:
+      - ADMIN_TOKEN
+      - CORS_ORIGIN
+      - RATE_LIMIT
+      - LOG_LEVEL
+volumes:
+  quizzes:
