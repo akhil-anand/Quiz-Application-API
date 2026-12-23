@@ -203,7 +203,7 @@ npm run audit:deps
 
 Use `npm run lint:fix` and `npm run format` for fixes. Use `npm run test:watch` for continuous tests. Husky runs lint-staged on commit and the coverage suite on push. Coverage requires at least 90% each for lines, branches and functions for loaded files in src. The standalone server is checked separately in Docker.
 
-[CI](.github/workflows/ci.yml) runs on every push and on pull requests to main. It disables Git hooks, checks documentation, lint, formatting, coverage and high or critical advisories, and uploads coverage.info. The [Docker workflow](.github/workflows/docker-publish.yml) verifies container health. Successful main pushes publish the tested image to GHCR under the commit SHA and latest tags. Dependabot checks npm and GitHub Actions weekly, grouping NestJS upgrades.
+[CI](.github/workflows/ci.yml) runs on every push and on pull requests to main. It disables Git hooks, checks documentation, lint, formatting, coverage and high or critical advisories, and uploads coverage.info. The [Docker workflow](.github/workflows/docker-publish.yml) verifies container health. Successful main pushes publish the tested Linux/AMD64 image to GHCR under the commit SHA and latest tags. The workflow pushes a single manifest per tag without a multi-platform index or attached attestations.
 
 ## Package installation
 

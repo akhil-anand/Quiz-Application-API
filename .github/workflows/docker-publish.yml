@@ -27,9 +27,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/quiz-docker.XXXXXX")
+          trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag quiz-application-api:local "$image:$GITHUB_SHA"
-          docker tag quiz-application-api:local "$image:latest"
-          docker push "$image:$GITHUB_SHA"
-          docker push "$image:latest"
+          for tag in "$GITHUB_SHA" latest; do
+            target="$image:$tag"
+            docker tag quiz-application-api:local "$target"
+            echo "Publishing $target"
+            if ! docker push --platform linux/amd64 "$target"; then
+              echo "::error::Push failed for $target. Check GHCR package settings under Manage Actions access for $GITHUB_REPOSITORY."
+              exit 1
+            fi
+          done
